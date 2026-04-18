@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Inventario Pro App</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+body { margin:0; font-family:Arial; background:#f4f6f9; }
+.header { background:#007bff; color:white; padding:15px; text-align:center; }
+.container { padding:10px; padding-bottom:110px; }
+
+.card {
+    background:white;
+    border-radius:12px;
+    padding:12px;
+    margin-bottom:10px;
+    box-shadow:0 2px 5px rgba(0,0,0,0.1);
+}
+
+input {
+    width:100%;
+    padding:12px;
+    margin:5px 0;
+    border-radius:8px;
+    border:1px solid #ccc;
+}
+
+button {
+    width:100%;
+    padding:10px;
+    margin-top:5px;
+    border:none;
+    border-radius:8px;
+}
+
+.btn-add { background:green; color:white; }
+.btn-in { background:#007bff; color:white; }
+.btn-out { background:#dc3545; color:white; }
+.btn-export { background:#6c757d; color:white; }
+
+.lista { max-height:250px; overflow:auto; }
+
+.item {
+    padding:10px;
+    border-bottom:1px solid #eee;
+}
+
+.footer {
+    position:fixed;
+    bottom:0;
+    width:100%;
+    display:flex;
+}
+
+.footer button {
+    flex:1;
+    background:#007bff;
+    color:white;
+}
+</style>
+</head>
+
+<body>
+
+<div class="header">📦 Inventario Pro</div>
+
+<div class="container">
+
+<!-- CREAR -->
+<div class="card" id="crearView">
+<input id="producto" placeholder="Producto">
+<input id="codigo" placeholder="Código">
+<input id="rack" placeholder="Rack">
+<input id="nivel" placeholder="Nivel">
+<button class="btn-add" onclick="crearProducto()">Crear Producto</button>
+
+<input id="buscarCrear" placeholder="Buscar producto o código..." onkeyup="renderListaCrear()">
+
+<h4>Total productos: <span id="totalProductos">0</span></h4>
+<h4>Total unidades: <span id="totalUnidades">0</span></h4>
+
+<div class="lista" id="listaCrear"></div>
+</div>
+
+<!-- MOVIMIENTOS -->
+<div class="card" id="movView" style="display:none;">
+<input id="buscador" placeholder="Buscar últimos 4 dígitos" onkeyup="buscar()">
+<div class="lista" id="lista"></div>
+
+<input id="cantidadMov" type="number" placeholder="Cantidad">
+<button class="btn-in" onclick="mover('entrada')">➕ Entrada</button>
+<button class="btn-out" onclick="mover('salida')">➖ Salida</button>
+
+<h4>Historial (últimos 10)</h4>
+<div class="lista" id="historialMov"></div>
+</div>
+
+<!-- EXPORTAR -->
+<div class="card" id="exportView" style="display:none;">
+<button class="btn-export" onclick="exportarExcel()">📊 Excel Inventario</button>
+<button class="btn-export" onclick="exportarPDF()">📄 PDF Inventario</button>
+</div>
+
+<!-- LISTA -->
+<div class="card" id="listaView" style="display:none;">
+<input id="listaProducto" placeholder="Producto">
+<input id="listaCodigo" placeholder="Código">
+<input id="listaCantidad" type="number" placeholder="Cantidad">
+
+<button class="btn-add" onclick="agregarLista()">Guardar / Agregar</button>
+
+<div class="lista" id="listaSimple"></div>
+
+<button class="btn-export" onclick="descargarExcelLista()">📊 Excel Lista</button>
+<button class="btn-export" onclick="descargarTXT()">📝 Bloc de notas</button>
+<button class="btn-export" onclick="descargarWord()">📄 Word</button>
+</div>
+
+</div>
+
+<div class="footer">
+<button onclick="mostrar('crear')">➕</button>
+<button onclick="mostrar('mov')">🔄</button>
+<button onclick="mostrar('export')">📥</button>
+<button onclick="mostrar('lista')">📋</button>
+</div>
+
+<script>
+// DATA
+let inventario = JSON.parse(localStorage.getItem("inv")) || [];
+let listaSimpleData = JSON.parse(localStorage.getItem("lista")) || [];
+let historial = JSON.parse(localStorage.getItem("hist")) || [];
+
+let productoSeleccionado = null;
+let editIndex = null;
+
+// GUARDAR
+function guardar() {
+    localStorage.setItem("inv", JSON.stringify(inventario));
+    localStorage.setItem("hist", JSON.stringify(historial));
+
+    renderLista();
+    renderListaCrear();
+    renderHistorial();
+    actualizarTotales();
+}
+
+function guardarLista() {
+    localStorage.setItem("lista", JSON.stringify(listaSimpleData));
+    renderListaSimple();
+}
+
+// CREAR
+function crearProducto() {
+    if (!producto.value || !codigo.value) return alert("Completa datos");
+
+    inventario.push({
+        producto: producto.value,
+        codigo: codigo.value,
+        cantidad: 0,
+        rack: rack.value,
+        nivel: nivel.value
+    });
+
+    producto.value="";
+    codigo.value="";
+    rack.value="";
+    nivel.value="";
+
+    guardar();
+}
+
+// LISTA CREAR
+function renderListaCrear() {
+    let filtro = buscarCrear.value.toLowerCase();
+    listaCrear.innerHTML = "";
+
+    let ultimos = inventario.slice(-5).reverse();
+
+    ultimos.forEach((i, idx) => {
+        let realIndex = inventario.length - 1 - idx;
+        let texto = (i.producto + i.codigo).toLowerCase();
+
+        if (texto.includes(filtro)) {
+            listaCrear.innerHTML += `
+            <div class="item">
+                <b>${i.producto}</b><br>
+                Código: ${i.codigo}<br>
+                Stock: ${i.cantidad}
+
+                <button onclick="eliminarProducto(${realIndex})" style="background:#dc3545;color:white;">
+                    🗑️ Eliminar
+                </button>
+            </div>`;
+        }
+    });
+}
+
+function eliminarProducto(index){
+    if(!confirm("¿Eliminar este producto?")) return;
+    inventario.splice(index,1);
+    guardar();
+}
+
+// CONTADORES
+function actualizarTotales() {
+    totalProductos.innerText = inventario.length;
+    let total = 0;
+    inventario.forEach(i => total += i.cantidad);
+    totalUnidades.innerText = total;
+}
+
+// MOVIMIENTOS
+function renderLista(filtro="") {
+    lista.innerHTML="";
+    inventario.forEach(i => {
+        let ultimos4 = i.codigo.slice(-4);
+        if (ultimos4.includes(filtro) || filtro==="") {
+            lista.innerHTML += `
+            <div class="item" onclick="seleccionar('${i.codigo}')">
+                <b>${i.producto}</b><br>
+                ${i.codigo} | Stock: ${i.cantidad}
+            </div>`;
+        }
+    });
+}
+
+function buscar() {
+    renderLista(buscador.value.trim());
+}
+
+function seleccionar(cod) {
+    productoSeleccionado = inventario.find(i => i.codigo === cod);
+    alert("Seleccionado: " + productoSeleccionado.producto);
+}
+
+function mover(tipo) {
+    if (!productoSeleccionado) return alert("Selecciona producto");
+
+    let cant = parseInt(cantidadMov.value);
+    if (!cant || cant <= 0) return alert("Cantidad inválida");
+
+    if (tipo === "salida" && productoSeleccionado.cantidad < cant) {
+        return alert("Stock insuficiente");
+    }
+
+    productoSeleccionado.cantidad += tipo === "entrada" ? cant : -cant;
+
+    historial.unshift({
+        tipo: tipo,
+        codigo: productoSeleccionado.codigo,
+        cantidad: cant,
+        fecha: new Date().toLocaleString()
+    });
+
+    cantidadMov.value="";
+    guardar();
+}
+
+// HISTORIAL
+function renderHistorial() {
+    historialMov.innerHTML = "";
+
+    let ultimos = historial.slice(0, 10);
+
+    ultimos.forEach(h => {
+        historialMov.innerHTML += `
+        <div class="item">
+            <b>${h.tipo.toUpperCase()}</b><br>
+            Código: ${h.codigo}<br>
+            Cantidad: ${h.cantidad}<br>
+            <small>${h.fecha}</small>
+        </div>`;
+    });
+}
+
+// EXPORTAR INVENTARIO
+function exportarExcel() {
+    let hoja = XLSX.utils.json_to_sheet(inventario);
+    let libro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(libro, hoja, "Inventario");
+    XLSX.writeFile(libro, "inventario.xlsx");
+}
+
+async function exportarPDF() {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF();
+    let y=10;
+
+    inventario.forEach(i=>{
+        doc.text(`${i.producto} | ${i.codigo} | ${i.cantidad}`,10,y);
+        y+=8;
+    });
+
+    doc.save("inventario.pdf");
+}
+
+// LISTA AVANZADA
+function agregarLista() {
+    if (!listaProducto.value || !listaCodigo.value || !listaCantidad.value) {
+        return alert("Completa todos los campos");
+    }
+
+    let nuevo = {
+        producto: listaProducto.value,
+        codigo: listaCodigo.value,
+        cantidad: parseInt(listaCantidad.value)
+    };
+
+    if (editIndex !== null) {
+        listaSimpleData[editIndex] = nuevo;
+        editIndex = null;
+    } else {
+        listaSimpleData.push(nuevo);
+    }
+
+    listaProducto.value="";
+    listaCodigo.value="";
+    listaCantidad.value="";
+
+    guardarLista();
+}
+
+function renderListaSimple() {
+    listaSimple.innerHTML="";
+    listaSimpleData.forEach((i,index)=>{
+        listaSimple.innerHTML+=`
+        <div class="item">
+            <b>${i.producto}</b><br>
+            Código: ${i.codigo}<br>
+            Cantidad: ${i.cantidad}
+
+            <button onclick="editarItem(${index})" style="background:#ffc107;">
+                ✏️ Editar
+            </button>
+            <button onclick="eliminarItem(${index})" style="background:#dc3545;color:white;">
+                🗑️ Eliminar
+            </button>
+        </div>`;
+    });
+}
+
+function editarItem(index){
+    let item=listaSimpleData[index];
+    listaProducto.value=item.producto;
+    listaCodigo.value=item.codigo;
+    listaCantidad.value=item.cantidad;
+    editIndex=index;
+}
+
+function eliminarItem(index){
+    if(!confirm("¿Eliminar?")) return;
+    listaSimpleData.splice(index,1);
+    guardarLista();
+}
+
+// EXPORTAR LISTA
+function descargarExcelLista() {
+    let data = listaSimpleData.map(i => ({
+        Producto:i.producto,
+        Codigo:i.codigo,
+        Cantidad:i.cantidad
+    }));
+
+    let hoja = XLSX.utils.json_to_sheet(data);
+    let libro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(libro, hoja, "Lista");
+    XLSX.writeFile(libro, "lista.xlsx");
+}
+
+function descargarTXT() {
+    let texto = listaSimpleData.map(i =>
+        `${i.producto} | ${i.codigo} | ${i.cantidad}`
+    ).join("\n");
+
+    let blob = new Blob([texto], { type: "text/plain" });
+    let a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "lista.txt";
+    a.click();
+}
+
+function descargarWord() {
+    let contenido = listaSimpleData.map(i =>
+        `${i.producto} | ${i.codigo} | ${i.cantidad}`
+    ).join("<br>");
+
+    let blob = new Blob([contenido], { type: "application/msword" });
+    let a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "lista.doc";
+    a.click();
+}
+
+// VISTAS
+function mostrar(v){
+    crearView.style.display="none";
+    movView.style.display="none";
+    exportView.style.display="none";
+    listaView.style.display="none";
+
+    if(v==="crear") crearView.style.display="block";
+    if(v==="mov") movView.style.display="block";
+    if(v==="export") exportView.style.display="block";
+    if(v==="lista") listaView.style.display="block";
+}
+
+// INIT
+renderLista();
+renderListaSimple();
+renderListaCrear();
+renderHistorial();
+actualizarTotales();
+</script>
+
+</body>
+</html>
